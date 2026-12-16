@@ -8,7 +8,8 @@ import pytest
 from qtpy.QtCore import QEvent, Qt
 from qtpy.QtWidgets import QAction, QMainWindow
 
-from app_model.backends.qt import QModelMenu, QModelToolBar
+from app_model.backends.qt import QModelMenu, QModelSubmenu, QModelToolBar
+from app_model.types import SubmenuItem
 
 if TYPE_CHECKING:
     from pytestqt.plugin import QtBot
@@ -136,6 +137,58 @@ def test_submenu(qtbot: QtBot, full_app: FullApp) -> None:
     menu.update_from_context({"something_open": True, "friday": True, "sat": False})
     assert submenu.isEnabled()
     assert not submenu_action.isEnabled()
+
+
+def test_rebuild_reuses_submenus(qtbot: QtBot, full_app: FullApp) -> None:
+    """Rebuilding a menu does not leave the previous submenus behind."""
+    app = full_app
+    signal = app.menus.menus_changed
+
+    menu = QModelMenu(app.Menus.FILE, app)
+    qtbot.addWidget(menu)
+    (submenu,) = menu.findChildren(QModelSubmenu)
+    n_slots = len(signal)
+
+    for _ in range(3):
+        signal.emit({app.Menus.FILE})
+
+    assert menu.findChildren(QModelSubmenu) == [submenu]
+    assert len(signal) == n_slots
+    assert [a.text() for a in menu.actions()] == ["Open From...", "Open..."]
+    assert menu.findChild(QModelMenu, app.Menus.FILE_OPEN_FROM) is submenu
+
+    # a rebuild includes the content of the submenus
+    submenu.clear()
+    menu.rebuild()
+    assert submenu.findAction(app.Commands.OPEN_FROM_B)
+
+
+def test_rebuild_deletes_removed_submenus(
+    qtbot: QtBot, qapp: QApplication, full_app: FullApp
+) -> None:
+    """A submenu is deleted once it is not part of the menu any more."""
+    app = full_app
+    menu = QModelMenu(app.Menus.FILE, app)
+    qtbot.addWidget(menu)
+    (submenu,) = menu.findChildren(QModelSubmenu)
+
+    item = SubmenuItem(submenu=app.Menus.EDIT, title="New", icon="fa6s.folder-open")
+    dispose = app.menus.append_menu_items([(app.Menus.FILE, item)])
+    assert len(menu.findChildren(QModelSubmenu)) == 2
+    removed = menu.findChild(QModelMenu, app.Menus.EDIT)
+    assert removed is not None
+
+    dispose()
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert menu.findChildren(QModelSubmenu) == [submenu]
+    # safe, even though the python wrapper of the deleted submenu is still alive
+    app.menus.menus_changed.emit({app.Menus.EDIT})
+    app.theme_changed.emit("dark")
+
+    menu.rebuild(include_submenus=False)
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert menu.findChildren(QModelSubmenu) == []
+    assert [a.text() for a in menu.actions()] == ["Open..."]
 
 
 @pytest.mark.filterwarnings("ignore:QPixmapCache.find:")
