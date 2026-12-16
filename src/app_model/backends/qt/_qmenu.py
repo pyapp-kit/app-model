@@ -132,12 +132,18 @@ class QModelSubmenu(QModelMenu):
             menu_id=submenu.submenu, app=app, title=submenu.title, parent=parent
         )
         self._update_icon()
-        self._app.theme_changed.connect(self._update_icon)
+        self._app.theme_changed.connect(self._on_theme_changed)
         if (qapp := QApplication.instance()) and not hasattr(
             self._app, "_theme_event_filter"
         ):
             event_filter = ThemeEventFilter(self._app)
             qapp.installEventFilter(event_filter)
+
+    def _on_theme_changed(self) -> None:
+        # the C++ object may already be deleted while the python wrapper
+        # (and therefore this weakly-connected slot) is still alive.
+        with contextlib.suppress(RuntimeError):
+            self._update_icon()
 
     def _update_icon(self) -> None:
         if self._submenu.icon:
@@ -302,8 +308,12 @@ def _rebuild(
     exclude: Collection[str] | None = None,
 ) -> None:
     """Rebuild menu by looking up `menu` in `Application`'s menu_registry."""
-    actions = menu.actions()
-    for action in actions:
+    # Submenus are children of `menu`, so removing their actions does not delete them.
+    # Reuse those that are still needed, and delete the others at the end.
+    old_submenus: dict[int, QModelSubmenu] = {}
+    for action in menu.actions():
+        if isinstance(old_submenu := action.menu(), QModelSubmenu):
+            old_submenus[id(old_submenu._submenu)] = old_submenu
         menu.removeAction(action)
 
     _exclude = exclude or set()
@@ -315,7 +325,11 @@ def _rebuild(
         for item in group:
             if isinstance(item, SubmenuItem):
                 if include_submenus:
-                    submenu = QModelSubmenu(item, app, parent=menu)
+                    submenu = old_submenus.pop(id(item), None)
+                    if submenu is None:
+                        submenu = QModelSubmenu(item, app, parent=menu)
+                    else:
+                        submenu.rebuild()
                     cast("QMenu", menu).addMenu(submenu)
             elif item.command.id not in _exclude:
                 # use QApplication instance as parent for actions
@@ -325,6 +339,9 @@ def _rebuild(
                 menu.addAction(action)
         if n < n_groups - 1:
             menu.addSeparator()
+
+    for old_submenu in old_submenus.values():
+        old_submenu.deleteLater()
 
 
 def _update_from_context(actions: Iterable[QAction], ctx: Mapping[str, object]) -> None:
