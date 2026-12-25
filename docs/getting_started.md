@@ -171,24 +171,39 @@ We register this provider function with the application's injection store:
 my_app.injection_store.register_provider(get_current_user)
 ```
 
-Now commands may be defined that accept a `User` argument, and used
-for callbacks in actions registered with the application.
+The provider supplies the `User` argument when the command runs. We can also
+register a processor to print the command's return value. Using a dedicated
+`Greeting` type keeps the processor from printing ordinary strings returned
+by other commands.
 
 ```python
-def print_user_name(user: User) -> None:
-    print(f"Hi {user.name()}!")
+class Greeting(str):
+    """A message for the current user."""
 
 
+def greet(user: User) -> Greeting:
+    return Greeting(f"Hi {user.name()}!")
+
+
+def print_greeting(message: Greeting) -> None:
+    print(message)
+
+
+my_app.injection_store.register_processor(print_greeting)
 action = Action(
     id="greet",
     title="Greet Current User",
-    callback=print_user_name,
+    callback=greet,
+    menus=["User"],
 )
 
 my_app.register_action(action)
 my_app.commands.execute_command("greet")
 # prints "Hi John Doe!"
 ```
+
+The return annotation on `greet` matches the parameter annotation on
+`print_greeting`, so the injection store passes the greeting to that processor.
 
 ## Connecting a GUI framework
 
@@ -236,6 +251,23 @@ the actions you registered with the application with icons, keybindings,
 and callbacks all connected.
 
 ![QMainWindow with menu bar and toolbar](images/qmainwindow.jpeg)
+
+To put the `User` menu on a button, create a
+[`QModelMenu`][app_model.backends.qt.QModelMenu] with the menu ID from the
+`greet` action. Insert this code before `main.show()` in the example above.
+
+```python
+from app_model.backends.qt import QModelMenu
+from qtpy.QtWidgets import QPushButton
+
+button = QPushButton("Account")
+button.setMenu(QModelMenu("User", my_app, parent=button))
+main.setCentralWidget(button)
+```
+
+Click **Account** and choose **Greet Current User**. The menu runs the same
+command as `my_app.commands.execute_command("greet")`, so the processor prints
+`Hi John Doe!` in the console.
 
 Once objects have been registered with the application, it becomes very easy to
 create Qt objects (such as
