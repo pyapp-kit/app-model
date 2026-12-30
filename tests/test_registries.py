@@ -170,6 +170,22 @@ def test_register_action_keybindings_prioritization(
     assert keybinding is None
 
 
+@pytest.mark.parametrize("removed, kept", [("cmd1", "cmd2"), ("cmd2", "cmd1")])
+def test_unregister_shared_keybinding(removed: str, kept: str) -> None:
+    """Disposing one command's keybinding leaves other commands on that key alone."""
+    reg = KeyBindingsRegistry()
+    key = KeyMod.CtrlCmd | KeyCode.KeyA
+    rule = KeyBindingRule(primary=key)
+    dispose = {id_: reg.register_keybinding_rule(id_, rule) for id_ in ("cmd1", "cmd2")}
+
+    dispose[removed]()
+    assert [kb.command_id for kb in reg] == [kept]
+    assert reg.get_context_prioritized_keybinding(key, {}).command_id == kept
+
+    dispose[kept]()
+    assert len(reg) == 0
+
+
 @pytest.mark.parametrize(
     "kb1, kb2, gt, lt, eq",
     [
