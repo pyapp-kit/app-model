@@ -173,7 +173,9 @@ class KeyBindingsRegistry:
 
             def _dispose() -> None:
                 # inverse map registry remove
-                entries.remove(entry)
+                # `entries.remove` would drop the first entry with the same source
+                # and weight (see `_RegisteredKeyBinding.__eq__`), so match identity
+                del entries[[e is entry for e in entries].index(True)]
                 self.unregistered.emit()
                 if len(entries) == 0:
                     del self._keymap[keybinding.to_int()]
